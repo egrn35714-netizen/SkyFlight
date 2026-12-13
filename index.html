@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>SkyFlight Mobile</title>
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#0b0f19" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+    body, html { width: 100%; height: 100%; overflow: hidden; background: #0b0f19; font-family: system-ui, -apple-system, sans-serif; color: #fff; }
+    #canvas-container { position: absolute; inset: 0; z-index: 1; }
+    
+    /* Главное меню */
+    #main-menu { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; justify-content: space-between; padding: 20px; background: radial-gradient(circle at center, rgba(15,23,42,0.4) 0%, rgba(11,15,25,0.92) 100%); }
+    .top-bar { display: flex; justify-content: space-between; align-items: center; }
+    .title { font-size: 24px; font-weight: 800; letter-spacing: 1px; color: #38bdf8; }
+    .cat-buttons { display: flex; gap: 12px; }
+    .btn { padding: 12px 20px; border: 1px solid rgba(56,189,248,0.4); background: rgba(15,23,42,0.85); color: #fff; border-radius: 10px; font-weight: 700; font-size: 14px; cursor: pointer; transition: 0.2s; }
+    .btn.active, .btn:active { background: #0284c7; border-color: #38bdf8; }
+    .btn-launch { background: #16a34a; border-color: #4ade80; font-size: 16px; padding: 14px 32px; }
+    
+    .gallery-bottom { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; }
+    .drone-info { max-width: 55%; background: rgba(15,23,42,0.8); padding: 14px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.1); }
+    .drone-info h2 { font-size: 20px; color: #38bdf8; margin-bottom: 4px; }
+    .drone-info p { font-size: 13px; color: #cbd5e1; line-height: 1.4; }
+    .drone-list { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+    .drone-chip { padding: 6px 12px; background: rgba(30,41,59,0.9); border: 1px solid #475569; border-radius: 6px; font-size: 12px; cursor: pointer; }
+    .drone-chip.selected { background: #0284c7; border-color: #38bdf8; }
+
+    /* Игровой HUD */
+    #hud { position: absolute; inset: 0; z-index: 5; display: none; pointer-events: none; }
+    .hud-top { position: absolute; top: 12px; left: 16px; right: 16px; display: flex; justify-content: space-between; font-family: monospace; font-size: 13px; text-shadow: 0 1px 3px #000; }
+    .hud-panel { background: rgba(0,0,0,0.45); padding: 6px 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.15); }
+    .hud-controls-top { pointer-events: auto; display: flex; gap: 8px; }
+    
+    /* Помехи FPV */
+    #fpv-overlay { position: absolute; inset: 0; z-index: 4; display: none; pointer-events: none; }
+    .scanlines { width: 100%; height: 100%; background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%), linear-gradient(90deg, rgba(255, 0, 0, 0.04), rgba(0, 255, 0, 0.01), rgba(0, 0, 255, 0.04)); background-size: 100% 3px, 6px 100%; }
+    .crosshair { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 28px; height: 28px; border: 1.5px solid rgba(255,255,255,0.7); border-radius: 50%; }
+    .crosshair::after { content: ''; position: absolute; top: 50%; left: 50%; width: 4px; height: 4px; background: #38bdf8; transform: translate(-50%, -50%); border-radius: 50%; }
+
+    /* Сенсорные стики */
+    .stick-zone { position: absolute; bottom: 24px; width: 130px; height: 130px; border-radius: 50%; background: rgba(255,255,255,0.08); border: 2px solid rgba(255,255,255,0.25); pointer-events: auto; touch-action: none; }
+    #stick-left { left: 28px; }
+    #stick-right { right: 28px; }
+    .stick-knob { position: absolute; top: 50%; left: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(56,189,248,0.75); border: 2px solid #fff; pointer-events: none; }
+    
+    #event-log { position: absolute; bottom: 170px; left: 16px; font-size: 12px; font-family: monospace; color: #fde047; text-shadow: 0 1px 2px #000; }
+  </style>
+</head>
+<body>
+
+<div id="canvas-container"></div>
+
+<div id="fpv-overlay">
+  <div class="scanlines" id="analog-noise"></div>
+  <div class="crosshair"></div>
+</div>
+
+<!-- Главное меню -->
+<div id="main-menu">
+  <div class="top-bar">
+    <div class="title">SKYFLIGHT MOBILE</div>
+    <div class="cat-buttons">
+      <button class="btn active" id="cat-fpv" onclick="selectCategory('fpv')">ОПЕРАТОР FPV</button>
+      <button class="btn" id="cat-uav" onclick="selectCategory('uav')">ОПЕРАТОР БПЛА</button>
+    </div>
+  </div>
+  
+  <div class="gallery-bottom">
+    <div class="drone-info">
+      <h2 id="drone-name">VT-40</h2>
+      <p id="drone-desc">Маневренный FPV-дрон с аналоговым видеосигналом и высокой тяговооружённостью.</p>
+      <div class="drone-list" id="drone-list"></div>
+    </div>
+    <button class="btn btn-launch" onclick="startFlight()">НАЧАТЬ ПОЛЁТ</button>
+  </div>
+</div>
+
+<!-- Игровой HUD -->
+<div id="hud">
+  <div class="hud-top">
+    <div class="hud-panel" id="telemetry-left">ВЫСОТА: 0 м | СКОРОСТЬ: 0 км/ч | ГАЗ: 0%</div>
+    <div class="hud-controls-top">
+      <button class="btn" style="padding:6px 12px;font-size:12px;" onclick="toggleCamera()">КАМЕРА (1/3 ЛИЦО)</button>
+      <button class="btn" style="padding:6px 12px;font-size:12px;" id="btn-stab" onclick="toggleStab()">СТАБ: ВКЛ</button>
+      <button class="btn" style="padding:6px 12px;font-size:12px;background:#dc2626;" onclick="returnToMenu()">МЕНЮ</button>
+    </div>
+    <div class="hud-panel" id="telemetry-right">СВЯЗЬ: 98% | АКБ: 100% | ОЧКИ: 0</div>
+  </div>
+  <div id="event-log"></div>
+  <div class="stick-zone" id="stick-left"><div class="stick-knob" id="knob-left"></div></div>
+  <div class="stick-zone" id="stick-right"><div class="stick-knob" id="knob-right"></div></div>
+</div>
+
+<script src="https://cloudflare.com"></script>
+<script>
+  // Регистрация Service Worker для PWA/APK
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  // База аппаратов
+  const DRONES = {
+    fpv: [
+      { id: 'vt40', name: 'VT-40', desc: 'FPV-квадрокоптер с аналоговым видеосигналом, высокой отзывчивостью и лёгкими помехами.', type: 'quad', signal: 'analog', color: 0x334155, speed: 32 },
+      { id: 'knyaz', name: '«Князь» (Оптоволокно)', desc: 'FPV-аппарат с катушкой оптоволокна: кристально чистый цифровой сигнал без помех.', type: 'quad', signal: 'digital', color: 0x1e293b, speed: 28 },
+      { id: 'p1sun', name: 'P1Sun', desc: 'Скоростной перехватчик с аэродинамическим обтекателем и форсированными моторами.', type: 'quad', signal: 'digital', color: 0x0f172a, speed: 42 },
+      { id: 'elka', name: '«Ёлка»', desc: 'Компактный разведывательно-ударный дрон с повышенной устойчивостью к ветру.', type: 'quad', signal: 'analog', color: 0x3f6212, speed: 30 }
+    ],
+    uav: [
+      { id: 'geran2', name: '«Герань-2»', desc: 'Беспилотный аппарат схемы «летающее крыло» с поршневым двигателем и большой дальностью.', type: 'wing', signal: 'digital', color: 0x475569, speed: 45 },
+      { id: 'geran3', name: '«Герань-3»', desc: 'Реактивная модификация схемы «летающее крыло» с высокой крейсерской скоростью.', type: 'wing', signal: 'digital', color: 0x1e293b, speed: 60 },
+      { id: 'gerbera', name: '«Гербера»', desc: 'Лёгкий БПЛА из композитных материалов для разведки и ретрансляции сигнала.', type: 'wing', signal: 'digital', color: 0xe2e8f0, speed: 35 },
+      { id: 'lyutiy', name: '«Лютый»', desc: 'Двухбалочный БПЛА классической самолётной схемы с толкающим винтом.', type: 'plane', signal: 'digital', color: 0x64748b, speed: 48 },
+      { id: 'bober', name: '«Бобёр»', desc: 'Аппарат аэродинамической схемы «утка» с передним горизонтальным оперением.', type: 'canard', signal: 'digital', color: 0x334155, speed: 40 },
+      { id: 'fp1', name: 'FP-1 (Учебный)', desc: 'Учебный двухбалочный самолёт с плавным управлением для отработки маршрутов.', type: 'plane', signal: 'digital', color: 0x0284c7, speed: 36 }
+    ]
+  };
+
+  let currentCategory = 'fpv';
+  let selectedDrone = DRONES.fpv[0];
+  let gameState = 'menu'; // menu | flight
+  let cameraMode = 'fpv'; // fpv | third
+  let autoStab = true;
+  let score = 0;
+
+  // Инициализация Three.js
+  const container = document.getElementById('canvas-container');
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x87ceeb);
+  scene.fog = new THREE.FogExp2(0x87ceeb, 0.0018);
+
+  const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 2000);
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  container.appendChild(renderer.domElement);
+
+  // Освещение
+  const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 0.8);
+  scene.add(hemiLight);
+  const dirLight = new THREE.DirectionalLight(0xfff5e4, 1.1);
+  dirLight.position.set(100, 200, 100);
+  dirLight.castShadow = true;
+  scene.add(dirLight);
+
+  // Создание 3D-модели аппарата
+  let droneMesh = new THREE.Group();
+  let propellers = [];
+  scene.add(droneMesh);
+
+  function buildDroneModel(drone) {
+    scene.remove(droneMesh);
+    droneMesh = new THREE.Group();
+    propellers = [];
+
+    const bodyMat = new THREE.MeshStandardMaterial({ color: drone.color, roughness: 0.4, metalness: 0.6 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.7 });
+    const propMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.7 });
+
+    if (drone.type === 'quad') {
+      // Рама FPV
+      const core = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.14, 0.65), bodyMat);
+      core.castShadow = true;
+propellers.push(prop);
+}
+scene.add(droneMesh);
+}
+// Генерация окружения (поля, леса, река, дорога, сценарные объекты)
+const targets = [];
+function buildWorld() {
+// Земля
+const ground = new THREE.Mesh(
+new THREE.PlaneGeometry(3000, 3000),
+new THREE.MeshStandardMaterial({ color: 0x3f6212, roughness: 0.9 })
+);
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+// Дорога
+const road = new THREE.Mesh(
+new THREE.PlaneGeometry(18, 3000),
+new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.8 })
+);
+road.rotation.x = -Math.PI / 2;
+road.position.set(40, 0.05, 0);
+scene.add(road);
+}
+);
+// Поддержка клавиатуры для теста на ПК (WASD + Стрелки)
+const keys = {};
+window.addEventListener('keydown', e => keys[e.code] = true);
+window.addEventListener('keyup', e => keys[e.code] = false);
+// Главный цикл
+const clock = new THREE.Clock();
+function animate() {
+requestAnimationFrame(animate);
+const dt = Math.min(clock.getDelta(), 0.05);
+// Вращение винтов
+propellers.forEach(p => p.rotation.y += 35 * dt);
+if (gameState === 'menu') {
+droneMesh.position.set(0, 2, 0);
+galleryAngle += 0.3 * dt;
+droneMesh.rotation.set(0.15, galleryAngle, 0);
+camera.position.set(0, 2.8, 3.2);
+camera.lookAt(0, 2, 0);
+} else {
+// Управление с клавиатуры (если нажаты клавиши)
+if (keys['KeyW']) flight.throttle = Math.min(1, flight.throttle + 0.5 * dt);
+if (keys['KeyS']) flight.throttle = Math.max(0, flight.throttle - 0.5 * dt);
+const yaw = flight.yawInput + (keys['KeyA'] ? 1 : 0) + (keys['KeyD'] ? -1 : 0);
+const pitch = flight.pitchInput + (keys['ArrowUp'] ? -1 : 0) + (keys['ArrowDown'] ? 1 : 0);
+const roll = flight.rollInput + (keys['ArrowLeft'] ? 1 : 0) + (keys['ArrowRight'] ? -1 : 0);
+// Угловые скорости
+flight.rot.y += yaw * 1.8 * dt;
+flight.rot.x += pitch * 2.2 * dt;
+flight.rot.z += roll * 2.2 * dt;
+// Автостабилизация
+if (autoStab && Math.abs(pitch) < 0.05 && Math.abs(roll) < 0.05) {
+flight.rot.x = THREE.MathUtils.lerp(flight.rot.x, 0, 3 * dt);
+flight.rot.z = THREE.MathUtils.lerp(flight.rot.z, 0, 3 * dt);
+}
+droneMesh.rotation.copy(flight.rot);
+// Физика движения
+const forward = new THREE.Vector3(0, 0, -1).applyEuler(flight.rot);
+const up = new THREE.Vector3(0, 1, 0).applyEuler(flight.rot);
+if (selectedDrone.type === 'quad') {
+const thrust = up.multiplyScalar(flight.throttle * 22);
+flight.vel.add(thrust.multiplyScalar(dt));
+flight.vel.y -= 9.81 * dt; // Гравитация
+} else {
+// Самолётный тип (БПЛА)
+const targetSpeed = (0.3 + flight.throttle * 0.7) * selectedDrone.speed;
+flight.vel.lerp(forward.multiplyScalar(targetSpeed), 2.0 * dt);
+}
+// Сопротивление воздуха и ветер
+flight.vel.multiplyScalar(1 - 0.4 * dt);
+flight.vel.x += Math.sin(clock.elapsedTime) * 0.4 * dt;
+flight.pos.add(flight.vel.clone().multiplyScalar(dt));
+// Столкновение с землёй
+if (flight.pos.y < 0.5) {
+flight.pos.y = 0.5;
+if (flight.vel.length() > 14) {
+logEvent('Жёсткая посадка! Аппарат возвращён на высоту.');
+flight.pos.y = 25;
+}
+flight.vel.set(0, 0, 0);
+}
+droneMesh.position.copy(flight.pos);
+// Проверка попадания по сценарным объектам
+targets.forEach(t => {
+if (t.active && flight.pos.distanceTo(t.mesh.position) < 6) {
+t.active = false;
+t.mesh.material = new THREE.MeshStandardMaterial({ color: 0x1e293b });
+t.mesh.scale.y = 0.4;
+score += 100;
+logEvent(Объект поражён! +100 очков);
+flight.pos.set(0, 35, 0);
+flight.vel.set(0, 0, 0);
+}
+});
+// Позиционирование камеры
+if (cameraMode === 'fpv') {
+const camOffset = new THREE.Vector3(0, 0.1, -0.4).applyEuler(flight.rot);
+camera.position.copy(flight.pos).add(camOffset);
+camera.rotation.copy(flight.rot);
+} else {
+const thirdOffset = new THREE.Vector3(0, 1.4, 4.2).applyEuler(new THREE.Euler(0, flight.rot.y, 0));
+camera.position.lerp(flight.pos.clone().add(thirdOffset), 10 * dt);
+camera.lookAt(flight.pos);
+}
+// Обновление телеметрии
+flight.battery = Math.max(0, flight.battery - 0.15 * dt);
+const speedKmh = Math.round(flight.vel.length() * 3.6);
+const alt = Math.round(flight.pos.y);
+const thr = Math.round(flight.throttle * 100);
+const sig = selectedDrone.signal === 'digital' ? '100% (ОПТИКА)' : ${Math.max(40, Math.round(100 - flight.pos.length() * 0.05))}%;
+document.getElementById('telemetry-left').textContent = ВЫСОТА: ${alt} м | СКОРОСТЬ: ${speedKmh} км/ч | ГАЗ: ${thr}%;
+document.getElementById('telemetry-right').textContent = СВЯЗЬ: ${sig} | АКБ: ${Math.round(flight.battery)}% | ОЧКИ: ${score};
+}
+renderer.render(scene, camera);
+}
+window.addEventListener('resize', () => {
+camera.aspect = window.innerWidth / window.innerHeight;
+camera.updateProjectionMatrix();
+renderer.setSize(window.innerWidth, window.innerHeight);
+});
+selectCategory('fpv');
+animate();
